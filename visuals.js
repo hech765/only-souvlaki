@@ -1,7 +1,7 @@
 /**
  * Low-power, 30fps fullscreen looping album-cover visual engine for Slowdive — Souvlaki.
  * Pre-bakes blurred backdrop, vignette, and ambient glow offscreen so GPU/CPU drain stays minimal.
- * Modes: "drift" (Tape Drift), "prism" (Prism Echo), "strip" (Film Strip).
+ * Modes: "drift" (Tape Drift), "strip" (Film Strip).
  */
 export function createVisualEngine(canvas, coverImg, getAudioMetrics, onTick) {
   const ctx = canvas.getContext("2d", { alpha: false });
@@ -212,56 +212,25 @@ export function createVisualEngine(canvas, coverImg, getAudioMetrics, onTick) {
     ctx.drawImage(vignetteCanvas, 0, 0);
   }
 
-  function renderPrism(dt, bins) {
-    const cx = width / 2;
-    const cy = height / 2;
-    const minDim = Math.min(width, height);
-    const maxDim = Math.max(width, height);
+  function drawFrame(dt) {
+    const metrics = getAudioMetrics ? getAudioMetrics() : { bass: 0, mid: 0, energy: 0, playing: false, bins: null };
+    smoothBass += (metrics.bass - smoothBass) * 0.22;
+    smoothMid += (metrics.mid - smoothMid) * 0.2;
+    smoothEnergy += (metrics.energy - smoothEnergy) * 0.2;
 
-    ensureBlurredCover();
-    if (blurBuilt) {
-      drawImageFitted(blurCanvas, cx, cy, maxDim * 1.18, 0.85, phase * 0.04);
-    }
-    if (!coverLoaded()) return;
+    const speedFactor = prefersReducedMotion ? 0.15 : metrics.playing ? 1 + smoothEnergy * 0.55 : 0.65;
+    phase += dt * speedFactor;
 
-    const count = 6;
-    const orbitRadius = minDim * (0.17 + smoothBass * 0.06);
-    const petalSize = minDim * (0.34 + smoothMid * 0.05);
-    const petalAlpha = 0.16 + smoothEnergy * 0.14;
-    for (let i = 0; i < count; i++) {
-      const angle = (i / count) * Math.PI * 2 + phase * 0.22;
-      const px = cx + Math.cos(angle) * orbitRadius;
-      const py = cy + Math.sin(angle) * orbitRadius;
-      drawImageFitted(coverImg, px, py, petalSize, petalAlpha, angle + Math.PI / 2);
+    ctx.fillStyle = "#101113";
+    ctx.fillRect(0, 0, width, height);
+
+    if (mode === "strip") {
+      renderStrip(dt);
+    } else {
+      renderDrift(dt);
     }
 
-    // Batched circular spectrum ring
-    const ringRadius = minDim * 0.275 + smoothBass * 10;
-    const ringBars = 64;
-    ctx.strokeStyle = `rgba(216, 184, 120, ${(0.34 + smoothEnergy * 0.44).toFixed(2)})`;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    for (let i = 0; i < ringBars; i++) {
-      const a = (i / ringBars) * Math.PI * 2 - Math.PI / 2;
-      const bVal = bins && bins.length ? bins[i % bins.length] / 255 : 0.18 + 0.14 * Math.sin(phase * 2.2 + i * 0.4);
-      const len = 4 + bVal * (22 + smoothEnergy * 24);
-      const cos = Math.cos(a);
-      const sin = Math.sin(a);
-      ctx.moveTo(cx + cos * ringRadius, cy + sin * ringRadius);
-      ctx.lineTo(cx + cos * (ringRadius + len), cy + sin * (ringRadius + len));
-    }
-    ctx.stroke();
-
-    const centerSize = Math.min(minDim * 0.44, 410) * (1 + smoothBass * 0.03);
-    drawSoftBacking(cx, cy, centerSize, 0);
-    drawImageFitted(coverImg, cx, cy, centerSize, 1, 0);
-
-    ctx.strokeStyle = "rgba(241, 236, 226, 0.24)";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(cx - centerSize / 2, cy - centerSize / 2, centerSize, centerSize);
-
-    drawMotes(dt);
-    ctx.drawImage(vignetteCanvas, 0, 0);
+    if (onTick) onTick(metrics);
   }
 
   function renderStrip(dt) {
@@ -322,26 +291,7 @@ export function createVisualEngine(canvas, coverImg, getAudioMetrics, onTick) {
     const dt = Math.min(0.08, Math.max(0.001, (ts - lastSimTs) / 1000));
     lastSimTs = ts;
 
-    const metrics = getAudioMetrics ? getAudioMetrics() : { bass: 0, mid: 0, energy: 0, playing: false, bins: null };
-    smoothBass += (metrics.bass - smoothBass) * 0.22;
-    smoothMid += (metrics.mid - smoothMid) * 0.2;
-    smoothEnergy += (metrics.energy - smoothEnergy) * 0.2;
-
-    const speedFactor = prefersReducedMotion ? 0.15 : metrics.playing ? 1 + smoothEnergy * 0.55 : 0.65;
-    phase += dt * speedFactor;
-
-    ctx.fillStyle = "#101113";
-    ctx.fillRect(0, 0, width, height);
-
-    if (mode === "prism") {
-      renderPrism(dt, metrics.bins);
-    } else if (mode === "strip") {
-      renderStrip(dt);
-    } else {
-      renderDrift(dt);
-    }
-
-    if (onTick) onTick(metrics);
+    drawFrame(dt);
   }
 
   resize();
@@ -350,6 +300,7 @@ export function createVisualEngine(canvas, coverImg, getAudioMetrics, onTick) {
     start() {
       if (running) return;
       resize();
+      drawFrame(0.016);
       running = true;
       lastDrawTs = 0;
       lastSimTs = 0;
@@ -360,10 +311,14 @@ export function createVisualEngine(canvas, coverImg, getAudioMetrics, onTick) {
       if (rafId) cancelAnimationFrame(rafId);
       rafId = 0;
     },
-    resize,
+    resize() {
+      resize();
+      if (running) drawFrame(0.016);
+    },
     setMode(nextMode) {
-      if (["drift", "prism", "strip"].includes(nextMode)) {
+      if (["drift", "strip"].includes(nextMode)) {
         mode = nextMode;
+        if (running) drawFrame(0.016);
       }
     },
     getMode() {
