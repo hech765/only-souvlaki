@@ -947,12 +947,6 @@ body.is-playing .play-btn {
   color: var(--ink-secondary);
 }
 
-.stage-head-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-}
-
 .stage-meta-hint {
   font-size: 0.72rem;
   color: var(--ink-muted);
@@ -960,59 +954,65 @@ body.is-playing .play-btn {
   font-variant-numeric: tabular-nums;
 }
 
-.queue-pill-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(216, 184, 120, 0.35);
-  background: rgba(216, 184, 120, 0.1);
-  color: var(--accent-sun);
-  font-size: 0.72rem;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  cursor: pointer;
-  transition: background-color 160ms var(--ease-crisp), border-color 160ms var(--ease-crisp), transform 160ms var(--ease-crisp);
+.dock-queue-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  width: min(340px, calc(100vw - 28px));
+  max-height: min(360px, 52dvh);
+  display: flex;
+  flex-direction: column;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(241, 236, 226, 0.14);
+  background: rgba(16, 17, 20, 0.96);
+  backdrop-filter: blur(20px);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.78);
+  z-index: 45;
+  animation: lyricsPanelPop 180ms var(--ease-crisp) both;
 }
 
-.queue-pill-btn:hover {
-  background: rgba(216, 184, 120, 0.18);
-  border-color: rgba(216, 184, 120, 0.55);
-}
-
-.queue-pill-btn[aria-expanded="true"] {
-  background: rgba(216, 184, 120, 0.22);
-  border-color: var(--accent-sun);
-}
-
-.queue-pill-btn[hidden],
-.queue-drawer[hidden] {
+.dock-queue-popover[hidden],
+.queue-clear-btn[hidden],
+.dock-queue-empty[hidden] {
   display: none;
 }
 
-.queue-drawer {
-  margin-bottom: 16px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid rgba(216, 184, 120, 0.24);
-  background: rgba(20, 21, 24, 0.76);
-}
-
-.queue-drawer-head {
+.dock-queue-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding-bottom: 8px;
   margin-bottom: 8px;
+  border-bottom: 1px solid var(--hairline);
 }
 
-.queue-drawer-title {
-  font-size: 0.68rem;
+.dock-queue-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.dock-queue-title {
+  font-size: 0.72rem;
   font-weight: 500;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--accent-sun);
+  color: var(--ink-secondary);
+}
+
+.dock-queue-subtitle {
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dock-queue-empty {
+  padding: 16px 6px;
+  text-align: center;
+  font-size: 0.82rem;
+  color: var(--ink-muted);
 }
 
 .queue-clear-btn {
@@ -1036,6 +1036,7 @@ body.is-playing .play-btn {
   list-style: none;
   margin: 0;
   padding: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1046,9 +1047,13 @@ body.is-playing .play-btn {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 5px 8px;
-  border-radius: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
   background: rgba(241, 236, 226, 0.035);
+}
+
+.queue-item:hover {
+  background: rgba(241, 236, 226, 0.065);
 }
 
 .queue-item-play {
@@ -1072,7 +1077,7 @@ body.is-playing .play-btn {
 
 .queue-item-pos {
   font-size: 0.7rem;
-  color: var(--accent-sun);
+  color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
   width: 16px;
   flex-shrink: 0;
@@ -1083,6 +1088,15 @@ body.is-playing .play-btn {
   overflow: hidden;
   text-overflow: ellipsis;
   transition: color 140ms var(--ease-crisp);
+}
+
+.queue-item-duration {
+  margin-left: auto;
+  padding-left: 8px;
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
 .queue-item-remove {
@@ -1105,6 +1119,11 @@ body.is-playing .play-btn {
 .queue-item-remove:hover {
   color: var(--ink-primary);
   background: rgba(241, 236, 226, 0.08);
+}
+
+.dock-queue-btn[aria-expanded="true"] {
+  color: var(--ink-primary);
+  background: rgba(241, 236, 226, 0.09);
 }
 
 .tracklist-scroll,
@@ -1209,68 +1228,39 @@ body.is-playing .play-btn {
 
 .track-queue-btn {
   position: relative;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   margin-right: 4px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  border: 1px solid transparent;
-  border-radius: 999px;
+  border: 0;
+  border-radius: 6px;
   background: transparent;
   color: var(--ink-muted);
   cursor: pointer;
-  opacity: 0.6;
-  transition: opacity 150ms var(--ease-crisp), color 150ms var(--ease-crisp), background-color 150ms var(--ease-crisp), border-color 150ms var(--ease-crisp), transform 150ms var(--ease-crisp);
+  opacity: 0.72;
+  transition: opacity 150ms var(--ease-crisp), color 150ms var(--ease-crisp), background-color 150ms var(--ease-crisp), transform 140ms var(--ease-crisp);
 }
 
 .track-row:hover .track-queue-btn,
-.track-queue-btn:hover,
-.track-queue-btn.is-queued {
+.track-queue-btn:hover {
   opacity: 1;
 }
 
 .track-queue-btn:hover {
-  color: var(--accent-sun);
-  border-color: rgba(216, 184, 120, 0.36);
-  background: rgba(216, 184, 120, 0.1);
-}
-
-.track-queue-btn.is-queued {
-  color: var(--accent-sun);
-  border-color: rgba(216, 184, 120, 0.42);
-  background: rgba(216, 184, 120, 0.12);
+  color: var(--ink-primary);
+  background: rgba(241, 236, 226, 0.07);
 }
 
 .track-queue-btn.is-just-added {
-  transform: scale(1.12);
+  transform: scale(1.1);
 }
 
 .track-queue-btn .icon {
-  width: 14px;
-  height: 14px;
-}
-
-.track-queue-count {
-  position: absolute;
-  top: -3px;
-  right: -3px;
-  min-width: 14px;
-  height: 14px;
-  padding: 0 3px;
-  border-radius: 999px;
-  background: var(--accent-sun);
-  color: #101113;
-  font-size: 0.58rem;
-  font-weight: 600;
-  line-height: 14px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
-.track-queue-count[hidden] {
-  display: none;
+  width: 16px;
+  height: 16px;
 }
 
 .track-btn::before {
@@ -1890,7 +1880,7 @@ kbd {
   margin: 0 auto;
   z-index: 40;
   display: grid;
-  grid-template-columns: minmax(170px, 1fr) minmax(280px, 1.6fr) minmax(190px, 1fr);
+  grid-template-columns: minmax(160px, 1fr) minmax(250px, 1.45fr) minmax(240px, 1fr);
   align-items: center;
   gap: 16px;
   padding: 10px 18px;
