@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Jost:ital,wght@0,300;0,400;0,500;0,600;1,300;1,400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=newui-10">
+  <link rel="stylesheet" href="./styles.css?v=newui-11">
 </head>
 <body>
   <canvas id="haze-canvas" aria-hidden="true"></canvas>
@@ -203,22 +203,10 @@
                     </button>
                   </div>
                 </div>
-                <div class="stage-head-right">
-                  <button type="button" id="queue-toggle-btn" class="queue-pill-btn" aria-expanded="false" hidden>
-                    <span id="queue-pill-label">Queue (0)</span>
-                  </button>
-                  <span id="stage-meta-hint" class="stage-meta-hint">19 tracks</span>
-                </div>
+                <span id="stage-meta-hint" class="stage-meta-hint">19 tracks</span>
               </div>
 
               <div class="tracklist-scroll" id="tracks-panel">
-                <div id="queue-drawer" class="queue-drawer" hidden>
-                  <div class="queue-drawer-head">
-                    <span class="queue-drawer-title">Up Next Queue</span>
-                    <button type="button" id="queue-clear-btn" class="queue-clear-btn">Clear</button>
-                  </div>
-                  <ol id="queue-list" class="queue-list"></ol>
-                </div>
                 <div id="tracklist-root" class="tracklist-root"></div>
               </div>
             </section>
@@ -486,6 +474,17 @@
           </svg>
         </button>
 
+        <button type="button" id="dock-queue-btn" class="ctrl-btn ctrl-btn-sm dock-queue-btn" aria-expanded="false" aria-label="Queue" title="Queue">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="9" y1="6" x2="20" y2="6"></line>
+            <line x1="9" y1="12" x2="20" y2="12"></line>
+            <line x1="9" y1="18" x2="20" y2="18"></line>
+            <polygon points="3.5 4.2 7.2 6.2 3.5 8.2 3.5 4.2" fill="currentColor" stroke="none"></polygon>
+            <circle cx="4.8" cy="12" r="1.15" fill="currentColor" stroke="none"></circle>
+            <circle cx="4.8" cy="18" r="1.15" fill="currentColor" stroke="none"></circle>
+          </svg>
+        </button>
+
         <button type="button" id="dock-mute-btn" class="ctrl-btn ctrl-btn-sm vol-btn" data-vol-level="high" aria-pressed="false" aria-label="Mute" title="Mute / Unmute (M)">
           <svg class="icon vol-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polygon class="vol-cone" points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
@@ -511,6 +510,20 @@
             <line x1="3" y1="21" x2="10" y2="14"></line>
           </svg>
         </button>
+      </div>
+
+      <div id="dock-queue-popover" class="dock-queue-popover" role="region" aria-label="Playback queue" hidden>
+        <div class="dock-queue-head">
+          <div class="dock-queue-heading">
+            <span class="dock-queue-title">Queue</span>
+            <span id="dock-queue-subtitle" class="dock-queue-subtitle">0 queued</span>
+          </div>
+          <button type="button" id="queue-clear-btn" class="queue-clear-btn" hidden>Clear</button>
+        </div>
+        <div id="dock-queue-empty" class="dock-queue-empty">
+          No tracks in queue yet.
+        </div>
+        <ol id="queue-list" class="queue-list"></ol>
       </div>
     </aside>
   </div>
@@ -631,8 +644,8 @@
   </dialog>
 
   <audio id="audio-player" preload="metadata" crossorigin="anonymous"></audio>
-  <script src="./engines/liebespaar.js?v=newui-10"></script>
-  <script src="./engines/ascii-verse.js?v=newui-10"></script>
-  <script type="module" src="./app.js?v=newui-10"></script>
+  <script src="./engines/liebespaar.js?v=newui-11"></script>
+  <script src="./engines/ascii-verse.js?v=newui-11"></script>
+  <script type="module" src="./app.js?v=newui-11"></script>
 </body>
 </html>
