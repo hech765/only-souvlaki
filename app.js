@@ -1,8 +1,8 @@
-import { ALBUM_META, TRACKS, getAudioSrc } from "./tracks.js?v=newui-11";
-import { createVisualEngine } from "./visuals.js?v=newui-11";
-import { createBackdropEngine } from "./backdrop.js?v=newui-11";
-import { loadLyricsForTrack, getSyncState } from "./lyrics.js?v=newui-11";
-import { createSongVisualStage } from "./song-visuals.js?v=newui-11";
+import { ALBUM_META, TRACKS, getAudioSrc } from "./tracks.js?v=newui-12";
+import { createVisualEngine } from "./visuals.js?v=newui-12";
+import { createBackdropEngine } from "./backdrop.js?v=newui-12";
+import { loadLyricsForTrack, getSyncState } from "./lyrics.js?v=newui-12";
+import { createSongVisualStage } from "./song-visuals.js?v=newui-12";
 
 const STORAGE_KEY = "only-souvlaki.player.v4";
 const PLAY_RING_CIRCUMFERENCE = 2 * Math.PI * 27;
@@ -100,6 +100,7 @@ const dockQueueBtn = document.getElementById("dock-queue-btn");
 const dockQueuePopover = document.getElementById("dock-queue-popover");
 const dockQueueSubtitleEl = document.getElementById("dock-queue-subtitle");
 const dockQueueEmptyEl = document.getElementById("dock-queue-empty");
+const dockQueueToast = document.getElementById("dock-queue-toast");
 const queueListEl = document.getElementById("queue-list");
 const queueClearBtn = document.getElementById("queue-clear-btn");
 
@@ -177,6 +178,8 @@ let fsIdleTimer = 0;
 let fsCloseTimer = 0;
 let psyIdleTimer = 0;
 let volPopTimer = 0;
+let queueToastTimer = 0;
+let queuePulseTimer = 0;
 let visualEngine = null;
 let backdropEngine = null;
 let songVisualStage = null;
@@ -349,6 +352,9 @@ function updateDockVisibility() {
     state.queueExpanded = false;
     renderQueueUI();
   }
+  if (!showDock) {
+    hideQueueToast();
+  }
 }
 
 function updateProgressIndicators(ratio) {
@@ -502,6 +508,42 @@ function renderQueueUI() {
   }
 }
 
+function hideQueueToast() {
+  clearTimeout(queueToastTimer);
+  if (!dockQueueToast) return;
+  dockQueueToast.classList.remove("is-visible");
+  dockQueueToast.hidden = true;
+}
+
+function announceTrackQueued(track) {
+  if (dockQueueBtn && !prefersReducedMotion) {
+    dockQueueBtn.classList.remove("is-queue-receiving");
+    void dockQueueBtn.offsetWidth;
+    dockQueueBtn.classList.add("is-queue-receiving");
+    clearTimeout(queuePulseTimer);
+    queuePulseTimer = setTimeout(() => {
+      dockQueueBtn.classList.remove("is-queue-receiving");
+    }, 580);
+  }
+
+  if (dockQueueToast && !state.queueExpanded && track) {
+    clearTimeout(queueToastTimer);
+    dockQueueToast.textContent = `Added "${track.title}" to queue`;
+    dockQueueToast.hidden = false;
+    dockQueueToast.classList.remove("is-visible");
+    void dockQueueToast.offsetWidth;
+    dockQueueToast.classList.add("is-visible");
+    queueToastTimer = setTimeout(() => {
+      dockQueueToast.classList.remove("is-visible");
+      queueToastTimer = setTimeout(() => {
+        if (!dockQueueToast.classList.contains("is-visible")) {
+          dockQueueToast.hidden = true;
+        }
+      }, 240);
+    }, 1900);
+  }
+}
+
 function enqueueTrack(index, triggerBtn) {
   if (index < 0 || index >= TRACKS.length) return;
   state.queue.push(index);
@@ -509,6 +551,7 @@ function enqueueTrack(index, triggerBtn) {
   renderQueueUI();
   renderUpNext();
   savePersistedState();
+  announceTrackQueued(TRACKS[index]);
   if (triggerBtn) {
     triggerBtn.classList.remove("is-just-added");
     void triggerBtn.offsetWidth;
@@ -1885,6 +1928,7 @@ function bindEvents() {
   if (dockQueueBtn) {
     dockQueueBtn.addEventListener("click", () => {
       state.queueExpanded = !state.queueExpanded;
+      if (state.queueExpanded) hideQueueToast();
       renderQueueUI();
     });
   }

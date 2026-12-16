@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Jost:ital,wght@0,300;0,400;0,500;0,600;1,300;1,400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=newui-11">
+  <link rel="stylesheet" href="./styles.css?v=newui-12">
 </head>
 <body>
   <canvas id="haze-canvas" aria-hidden="true"></canvas>
@@ -525,6 +525,8 @@
         </div>
         <ol id="queue-list" class="queue-list"></ol>
       </div>
+
+      <div id="dock-queue-toast" class="dock-queue-toast" role="status" aria-live="polite" hidden></div>
     </aside>
   </div>
 
@@ -644,8 +646,8 @@
   </dialog>
 
   <audio id="audio-player" preload="metadata" crossorigin="anonymous"></audio>
-  <script src="./engines/liebespaar.js?v=newui-11"></script>
-  <script src="./engines/ascii-verse.js?v=newui-11"></script>
-  <script type="module" src="./app.js?v=newui-11"></script>
+  <script src="./engines/liebespaar.js?v=newui-12"></script>
+  <script src="./engines/ascii-verse.js?v=newui-12"></script>
+  <script type="module" src="./app.js?v=newui-12"></script>
 </body>
 </html>
