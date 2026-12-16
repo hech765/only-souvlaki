@@ -1,8 +1,8 @@
-import { ALBUM_META, TRACKS, getAudioSrc } from "./tracks.js?v=newui-10";
-import { createVisualEngine } from "./visuals.js?v=newui-10";
-import { createBackdropEngine } from "./backdrop.js?v=newui-10";
-import { loadLyricsForTrack, getSyncState } from "./lyrics.js?v=newui-10";
-import { createSongVisualStage } from "./song-visuals.js?v=newui-10";
+import { ALBUM_META, TRACKS, getAudioSrc } from "./tracks.js?v=newui-11";
+import { createVisualEngine } from "./visuals.js?v=newui-11";
+import { createBackdropEngine } from "./backdrop.js?v=newui-11";
+import { loadLyricsForTrack, getSyncState } from "./lyrics.js?v=newui-11";
+import { createSongVisualStage } from "./song-visuals.js?v=newui-11";
 
 const STORAGE_KEY = "only-souvlaki.player.v4";
 const PLAY_RING_CIRCUMFERENCE = 2 * Math.PI * 27;
@@ -47,11 +47,6 @@ const volumeThumb = document.getElementById("volume-thumb");
 const volumeReadout = document.getElementById("volume-readout");
 
 const stageMetaHintEl = document.getElementById("stage-meta-hint");
-const queueToggleBtn = document.getElementById("queue-toggle-btn");
-const queuePillLabelEl = document.getElementById("queue-pill-label");
-const queueDrawer = document.getElementById("queue-drawer");
-const queueListEl = document.getElementById("queue-list");
-const queueClearBtn = document.getElementById("queue-clear-btn");
 const tracklistRoot = document.getElementById("tracklist-root");
 const lyricsPanel = document.getElementById("lyrics-panel");
 const lyricsRoot = document.getElementById("lyrics-root");
@@ -101,6 +96,12 @@ const dockVolumeSlider = document.getElementById("dock-volume-slider");
 const dockVolumeFill = document.getElementById("dock-volume-fill");
 const dockVolumeThumb = document.getElementById("dock-volume-thumb");
 const dockFsBtn = document.getElementById("dock-fs-btn");
+const dockQueueBtn = document.getElementById("dock-queue-btn");
+const dockQueuePopover = document.getElementById("dock-queue-popover");
+const dockQueueSubtitleEl = document.getElementById("dock-queue-subtitle");
+const dockQueueEmptyEl = document.getElementById("dock-queue-empty");
+const queueListEl = document.getElementById("queue-list");
+const queueClearBtn = document.getElementById("queue-clear-btn");
 
 const shortcutsBtn = document.getElementById("shortcuts-btn");
 const shortcutsDialog = document.getElementById("shortcuts-dialog");
@@ -339,10 +340,14 @@ function getVisibleTrackIndices() {
 }
 
 function updateDockVisibility() {
-  const showDock = state.hasStartedPlayback && state.page === 1 && !state.fullscreen;
+  const showDock = (state.hasStartedPlayback || state.queue.length > 0) && state.page === 1 && !state.fullscreen;
   document.body.classList.toggle("has-dock-visible", showDock);
   if (dockPlayer) {
     dockPlayer.setAttribute("aria-hidden", showDock ? "false" : "true");
+  }
+  if (!showDock && state.queueExpanded) {
+    state.queueExpanded = false;
+    renderQueueUI();
   }
 }
 
@@ -428,16 +433,26 @@ function updateStageMetaHint() {
 
 function renderQueueUI() {
   const count = state.queue.length;
-  if (count === 0) state.queueExpanded = false;
 
-  if (queueToggleBtn) {
-    queueToggleBtn.hidden = count === 0;
-    queueToggleBtn.setAttribute("aria-expanded", state.queueExpanded ? "true" : "false");
-    if (queuePillLabelEl) queuePillLabelEl.textContent = `Queue (${count})`;
+  if (dockQueueBtn) {
+    dockQueueBtn.setAttribute("aria-expanded", state.queueExpanded ? "true" : "false");
+    dockQueueBtn.setAttribute("aria-label", count > 0 ? `Queue (${count})` : "Queue");
   }
 
-  if (queueDrawer) {
-    queueDrawer.hidden = count === 0 || !state.queueExpanded;
+  if (dockQueuePopover) {
+    dockQueuePopover.hidden = !state.queueExpanded;
+  }
+
+  if (dockQueueSubtitleEl) {
+    dockQueueSubtitleEl.textContent = count === 1 ? "1 queued" : `${count} queued`;
+  }
+
+  if (queueClearBtn) {
+    queueClearBtn.hidden = count === 0;
+  }
+
+  if (dockQueueEmptyEl) {
+    dockQueueEmptyEl.hidden = count > 0;
   }
 
   if (queueListEl) {
@@ -452,13 +467,21 @@ function renderQueueUI() {
       playItemBtn.type = "button";
       playItemBtn.className = "queue-item-play";
       playItemBtn.title = `Play ${t.title} now`;
+
       const posSpan = document.createElement("span");
       posSpan.className = "queue-item-pos";
       posSpan.textContent = String(pos + 1);
+
       const titleSpan = document.createElement("span");
       titleSpan.className = "queue-item-title";
       titleSpan.textContent = t.title;
-      playItemBtn.append(posSpan, titleSpan);
+
+      const durSpan = document.createElement("span");
+      durSpan.className = "queue-item-duration";
+      const measured = state.measuredDurations.get(t.id);
+      durSpan.textContent = Number.isFinite(measured) ? formatTime(measured) : t.duration;
+
+      playItemBtn.append(posSpan, titleSpan, durSpan);
       playItemBtn.addEventListener("click", () => {
         state.queue.splice(pos, 1);
         renderQueueUI();
@@ -477,28 +500,12 @@ function renderQueueUI() {
       queueListEl.appendChild(li);
     });
   }
-
-  if (tracklistRoot) {
-    const counts = new Map();
-    for (const idx of state.queue) {
-      counts.set(idx, (counts.get(idx) || 0) + 1);
-    }
-    tracklistRoot.querySelectorAll(".track-queue-btn").forEach((btn) => {
-      const idx = Number(btn.dataset.trackIndex);
-      const n = counts.get(idx) || 0;
-      btn.classList.toggle("is-queued", n > 0);
-      const badge = btn.querySelector(".track-queue-count");
-      if (badge) {
-        badge.hidden = n === 0;
-        badge.textContent = String(n);
-      }
-    });
-  }
 }
 
 function enqueueTrack(index, triggerBtn) {
   if (index < 0 || index >= TRACKS.length) return;
   state.queue.push(index);
+  updateDockVisibility();
   renderQueueUI();
   renderUpNext();
   savePersistedState();
@@ -513,6 +520,7 @@ function enqueueTrack(index, triggerBtn) {
 function removeQueuedAt(pos) {
   if (pos < 0 || pos >= state.queue.length) return;
   state.queue.splice(pos, 1);
+  updateDockVisibility();
   renderQueueUI();
   renderUpNext();
   savePersistedState();
@@ -520,7 +528,7 @@ function removeQueuedAt(pos) {
 
 function clearQueue() {
   state.queue = [];
-  state.queueExpanded = false;
+  updateDockVisibility();
   renderQueueUI();
   renderUpNext();
   savePersistedState();
@@ -906,15 +914,16 @@ function renderTracklist() {
       const qBtn = document.createElement("button");
       qBtn.type = "button";
       qBtn.className = "track-queue-btn";
-      qBtn.dataset.trackIndex = String(idx);
       qBtn.setAttribute("aria-label", `Add ${track.title} to queue`);
       qBtn.title = "Add to queue";
       qBtn.innerHTML =
-        `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
-        `<line x1="12" y1="5" x2="12" y2="19"></line>` +
-        `<line x1="5" y1="12" x2="19" y2="12"></line>` +
-        `</svg>` +
-        `<span class="track-queue-count" hidden>0</span>`;
+        `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+        `<line x1="5" y1="4.5" x2="5" y2="10.5"></line>` +
+        `<line x1="2" y1="7.5" x2="8" y2="7.5"></line>` +
+        `<path d="M11.5 5.5H18.2A2.1 2.1 0 0 1 18.2 9.7H10.8"></path>` +
+        `<line x1="7.5" y1="14.2" x2="20.5" y2="14.2"></line>` +
+        `<line x1="7.5" y1="18.8" x2="20.5" y2="18.8"></line>` +
+        `</svg>`;
       qBtn.addEventListener("click", () => enqueueTrack(idx, qBtn));
 
       li.append(btn, qBtn);
@@ -1873,8 +1882,8 @@ function bindEvents() {
     });
   }
 
-  if (queueToggleBtn) {
-    queueToggleBtn.addEventListener("click", () => {
+  if (dockQueueBtn) {
+    dockQueueBtn.addEventListener("click", () => {
       state.queueExpanded = !state.queueExpanded;
       renderQueueUI();
     });
@@ -1882,6 +1891,19 @@ function bindEvents() {
   if (queueClearBtn) {
     queueClearBtn.addEventListener("click", clearQueue);
   }
+  document.addEventListener("click", (e) => {
+    if (!state.queueExpanded || !dockQueuePopover || !dockQueueBtn) return;
+    const target = e.target;
+    if (
+      target instanceof Element &&
+      !dockQueuePopover.contains(target) &&
+      !dockQueueBtn.contains(target) &&
+      !target.closest(".track-queue-btn")
+    ) {
+      state.queueExpanded = false;
+      renderQueueUI();
+    }
+  });
 
   pageTabButtons.forEach((btn) => {
     btn.addEventListener("click", () => setPage(Number(btn.dataset.page)));
@@ -2093,6 +2115,11 @@ function bindEvents() {
     else if (state.page === 0) schedulePsyIdle();
 
     if (e.key === "Escape") {
+      if (state.queueExpanded) {
+        state.queueExpanded = false;
+        renderQueueUI();
+        return;
+      }
       if (shortcutsDialog.open) {
         shortcutsDialog.close();
         return;
