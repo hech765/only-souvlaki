@@ -329,10 +329,21 @@ export const TRACKS = [
   },
 ];
 
+// Paste your Cloudflare R2 public URL below (no trailing slash), e.g. "https://pub-xxxxxxxxxxxxxxxx.r2.dev"
+// Localhost / 127.0.0.1 automatically continues reading from ./assets so offline testing keeps working.
+export const REMOTE_ASSET_BASE = "https://hmi9pddybu0urcfz.public.blob.vercel-storage.com";
+
+function resolveAssetBase() {
+  const host = typeof window !== "undefined" ? window.location.hostname : "";
+  const isLocal = host === "localhost" || host === "127.0.0.1";
+  if (!REMOTE_ASSET_BASE || isLocal) return "./assets";
+  return REMOTE_ASSET_BASE.replace(/\/+$/, "");
+}
+
 export function getAudioSrc(track) {
-  return `./assets/audio/${encodeURIComponent(track.file)}`;
+  return `${resolveAssetBase()}/audio/${encodeURIComponent(track.file)}`;
 }
 
 export function getLyricsSrc(track) {
-  return track && track.srt ? `./assets/lyrics/${encodeURIComponent(track.srt)}` : null;
+  return track && track.srt ? `${resolveAssetBase()}/lyrics/${encodeURIComponent(track.srt)}` : null;
 }

@@ -1,0 +1,11 @@
+.git
+.impeccable
+node_modules
+*.log
+*.mp3
+*.srt
+*.wav
+*.flac
+*.m4a
+assets/audio
+assets/lyrics
