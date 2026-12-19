@@ -16,6 +16,41 @@ export const ALBUM_META = {
   ],
 };
 
+const VISUAL_8 = {
+  id: 8,
+  kind: "tv_girl",
+  aspect: "kiss",
+  title: "TV Girl Embrace",
+  image: "./assets/visuals/tv_girl.jpg",
+};
+
+const VISUAL_15 = {
+  id: 15,
+  kind: "video",
+  aspect: "dwc",
+  title: "Eiffel Tower",
+  src: "./assets/visuals/EIFFEL-TOWER.webm",
+  poster: "./assets/visuals/EIFFEL-TOWER.jpg",
+};
+
+const VISUAL_17 = {
+  id: 17,
+  kind: "video",
+  aspect: "dwc",
+  title: "Heart",
+  src: "./assets/visuals/HEART.webm",
+  poster: "./assets/visuals/HEART.jpg",
+};
+
+const VISUAL_19 = {
+  id: 19,
+  kind: "video",
+  aspect: "dwc",
+  title: "Rose Bouquet",
+  src: "./assets/visuals/ROSE-BOUQUET.webm",
+  poster: "./assets/visuals/ROSE-BOUQUET.jpg",
+};
+
 const VISUAL_26 = {
   id: 26,
   kind: "souvlaki_psychedelic",
@@ -85,6 +120,92 @@ const VISUAL_MACHINEGUN_94 = {
   src: "./assets/visuals/MACHINEGUN-94-ASCII.webm",
   poster: "./assets/visuals/MACHINEGUN-94-ASCII.jpg",
 };
+
+const VISUAL_38 = {
+  id: 38,
+  kind: "video",
+  aspect: "square",
+  title: "Fireworks",
+  src: "./assets/visuals/LEO-FIREWORKS.webm",
+  poster: "./assets/visuals/LEO-FIREWORKS.jpg",
+};
+
+const VISUAL_42 = {
+  id: 42,
+  kind: "video",
+  aspect: "wide",
+  title: "Snowlight",
+  src: "./assets/visuals/LEO-SNOWLIGHT.webm",
+  poster: "./assets/visuals/LEO-SNOWLIGHT.jpg",
+};
+
+const VISUAL_44 = {
+  id: 44,
+  kind: "video",
+  aspect: "wide",
+  title: "Han River",
+  src: "./assets/visuals/LEO-HANRIVER.webm",
+  poster: "./assets/visuals/LEO-HANRIVER.jpg",
+};
+
+// Active 15-visual pool (removed #5, #7, #10; added #38, #42, #44)
+export const VISUAL_POOL = [
+  VISUAL_8,
+  VISUAL_15,
+  VISUAL_17,
+  VISUAL_19,
+  VISUAL_26,
+  VISUAL_28,
+  VISUAL_29,
+  VISUAL_ALISON_MV,
+  VISUAL_CATCHBREEZE_MV,
+  VISUAL_SUNHITS_94,
+  VISUAL_SPACESTATION_94,
+  VISUAL_MACHINEGUN_94,
+  VISUAL_38,
+  VISUAL_42,
+  VISUAL_44,
+];
+
+const PINNED_VISUALS = {
+  alison: VISUAL_ALISON_MV,
+  "when-the-sun-hits": VISUAL_28,
+};
+
+function shuffleArray(items) {
+  const arr = items.slice();
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function assignRandomPoolVisuals(tracks) {
+  const pinnedIds = new Set(Object.values(PINNED_VISUALS).map((v) => v.id));
+  const rotatingPool = VISUAL_POOL.filter((v) => !pinnedIds.has(v.id));
+  let bag = [];
+  let prevId = null;
+
+  for (const track of tracks) {
+    if (PINNED_VISUALS[track.id]) {
+      track.visual = PINNED_VISUALS[track.id];
+      prevId = track.visual.id;
+      continue;
+    }
+
+    if (bag.length === 0) {
+      bag = shuffleArray(rotatingPool);
+      if (bag.length > 1 && bag[0].id === prevId) {
+        [bag[0], bag[bag.length - 1]] = [bag[bag.length - 1], bag[0]];
+      }
+    }
+
+    const picked = bag.shift();
+    track.visual = picked;
+    prevId = picked.id;
+  }
+}
 
 export const TRACKS = [
   {
@@ -328,6 +449,8 @@ export const TRACKS = [
     visual: VISUAL_26,
   },
 ];
+
+assignRandomPoolVisuals(TRACKS);
 
 // Paste your Cloudflare R2 public URL below (no trailing slash), e.g. "https://pub-xxxxxxxxxxxxxxxx.r2.dev"
 // Localhost / 127.0.0.1 automatically continues reading from ./assets so offline testing keeps working.

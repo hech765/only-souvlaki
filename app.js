@@ -1,8 +1,8 @@
-import { ALBUM_META, TRACKS, getAudioSrc } from "./tracks.js?v=newui-12";
-import { createVisualEngine } from "./visuals.js?v=newui-12";
-import { createBackdropEngine } from "./backdrop.js?v=newui-12";
-import { loadLyricsForTrack, getSyncState } from "./lyrics.js?v=newui-12";
-import { createSongVisualStage } from "./song-visuals.js?v=newui-12";
+import { ALBUM_META, TRACKS, getAudioSrc } from "./tracks.js?v=newui-13";
+import { createVisualEngine } from "./visuals.js?v=newui-13";
+import { createBackdropEngine } from "./backdrop.js?v=newui-13";
+import { loadLyricsForTrack, getSyncState } from "./lyrics.js?v=newui-13";
+import { createSongVisualStage } from "./song-visuals.js?v=newui-13";
 
 const STORAGE_KEY = "only-souvlaki.player.v4";
 const PLAY_RING_CIRCUMFERENCE = 2 * Math.PI * 27;
