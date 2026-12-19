@@ -407,7 +407,10 @@ export function createSongVisualStage(els) {
 
   function sizeHud() {
     const rect = stageShell.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const isV2 = currentTrack?.visual?.kind === "sunset_kinetic_v2";
+    const dpr = isV2
+      ? Math.min(Math.max(window.devicePixelRatio || 1, 1.8), 2.0)
+      : Math.min(window.devicePixelRatio || 1, 1.5);
     const w = Math.max(320, Math.round((rect.width || 560) * dpr));
     const h = Math.max(240, Math.round((rect.height || 420) * dpr));
     if (hudCanvas.width !== w || hudCanvas.height !== h) {
@@ -478,6 +481,10 @@ export function createSongVisualStage(els) {
       drawCenteredHud(hCtx, w, h, 360 / 423, (ctx, cw, ch) => {
         window.Showcase777.drawSunsetAnimatedFrame(ctx, cw, ch, phase);
       });
+    } else if (v.kind === "sunset_kinetic_v2" && hCtx && window.Showcase777?.drawSunsetKineticV2Frame) {
+      drawCenteredHud(hCtx, w, h, 360 / 423, (ctx, cw, ch) => {
+        window.Showcase777.drawSunsetKineticV2Frame(ctx, cw, ch, phase);
+      });
     }
   }
 
@@ -487,7 +494,7 @@ export function createSongVisualStage(els) {
     const isVideo = Boolean(v && v.kind === "video");
     const isKiss = Boolean(v && v.kind === "liebespaar");
     const isGL = Boolean(v && v.kind === "shader5");
-    const isHud = Boolean(v && ["tv_girl", "souvlaki_psychedelic", "sunset_waves"].includes(v.kind));
+    const isHud = Boolean(v && ["tv_girl", "souvlaki_psychedelic", "sunset_waves", "sunset_kinetic_v2"].includes(v.kind));
 
     glCanvas.hidden = !isGL;
     hudCanvas.hidden = !isHud;
@@ -509,7 +516,12 @@ export function createSongVisualStage(els) {
       window.Showcase777.initSouvlaki(v.image, () => {
         if (active) drawOnce();
       });
-    } else if (v && v.kind === "sunset_waves" && window.Showcase777?.initSunset && sunsetInitSrc !== v.image) {
+    } else if (
+      v &&
+      (v.kind === "sunset_waves" || v.kind === "sunset_kinetic_v2") &&
+      window.Showcase777?.initSunset &&
+      sunsetInitSrc !== v.image
+    ) {
       sunsetInitSrc = v.image;
       window.Showcase777.initSunset(v.image, () => {
         if (active) drawOnce();

@@ -59,11 +59,11 @@ const VISUAL_26 = {
   image: "./assets/visuals/souvlaki.jpg",
 };
 
-const VISUAL_28 = {
-  id: 28,
-  kind: "sunset_waves",
+const VISUAL_35 = {
+  id: 35,
+  kind: "sunset_kinetic_v2",
   aspect: "sunset",
-  title: "Sunset Waves",
+  title: "Sunset Kinetic II",
   image: "./assets/visuals/sunset_beach.jpg",
 };
 
@@ -148,20 +148,20 @@ const VISUAL_44 = {
   poster: "./assets/visuals/LEO-HANRIVER.jpg",
 };
 
-// Active 15-visual pool (removed #5, #7, #10; added #38, #42, #44)
+// Active 15-visual pool (removed #5, #7, #10; added #38, #42, #44; #35 pinned to When the Sun Hits)
 export const VISUAL_POOL = [
   VISUAL_8,
   VISUAL_15,
   VISUAL_17,
   VISUAL_19,
   VISUAL_26,
-  VISUAL_28,
   VISUAL_29,
   VISUAL_ALISON_MV,
   VISUAL_CATCHBREEZE_MV,
   VISUAL_SUNHITS_94,
   VISUAL_SPACESTATION_94,
   VISUAL_MACHINEGUN_94,
+  VISUAL_35,
   VISUAL_38,
   VISUAL_42,
   VISUAL_44,
@@ -169,7 +169,7 @@ export const VISUAL_POOL = [
 
 const PINNED_VISUALS = {
   alison: VISUAL_ALISON_MV,
-  "when-the-sun-hits": VISUAL_28,
+  "when-the-sun-hits": VISUAL_35,
 };
 
 function shuffleArray(items) {
@@ -297,7 +297,7 @@ export const TRACKS = [
     lrcDuration: 288,
     duration: "4:48",
     note: "The album's luminous, wall-of-sound shoegaze centerpiece.",
-    visual: VISUAL_28,
+    visual: VISUAL_35,
   },
   {
     id: "altogether",

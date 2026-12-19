@@ -352,7 +352,7 @@
   })();
 
   window.Showcase777.drawSouvlakiKineticFrame = function (ctx, w, h, time) {
-    ctx.fillStyle = "#040406";
+    ctx.fillStyle = "#06050a";
     ctx.fillRect(0, 0, w, h);
     if (!souvlakiState.ready) return;
     const cols = 112, rows = 70, sub = souvlakiState.sub;
@@ -564,10 +564,463 @@
       sunsetState.warm = warm;
       sunsetState.cool = cool;
       sunsetState.ready = true;
+      initSunsetV2FromImage(im);
       if (onReady) onReady();
     };
     im.src = srcUrl;
   };
+
+  const SHAPE_CHARS = " .'`^\",:;Il!i><~+=_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
+  const SKY_RAMP_HD = " .:-~=+*#%@";
+  const WATER_RAMP_HD = " .-~:=+xo0O8MW@";
+  const IS_LE = new Uint8Array(new Uint32Array([0x01020304]).buffer)[0] === 0x04;
+  function packRGBA(r, g, b) {
+    return IS_LE
+      ? (0xff000000 | ((b & 255) << 16) | ((g & 255) << 8) | (r & 255)) >>> 0
+      : (((r & 255) << 24) | ((g & 255) << 16) | ((b & 255) << 8) | 0xff) >>> 0;
+  }
+
+  let shapeAtlasCache = null;
+  function getShapeAtlas() {
+    if (shapeAtlasCache) return shapeAtlasCache;
+    const gw = 6, gh = 9;
+    const n = SHAPE_CHARS.length;
+    const masks = new Array(n);
+    const vecs = new Float32Array(n * 6);
+    const charToIdx = Object.create(null);
+    const c = document.createElement("canvas");
+    c.width = gw; c.height = gh;
+    const cx = c.getContext("2d", { willReadFrequently: true });
+    cx.font = 'bold 9px Consolas, "Courier New", ui-monospace, monospace';
+    cx.textAlign = "center";
+    cx.textBaseline = "middle";
+    let vMax = 1e-5;
+    for (let k = 0; k < n; k++) {
+      const ch = SHAPE_CHARS[k];
+      charToIdx[ch] = k;
+      cx.clearRect(0, 0, gw, gh);
+      cx.fillStyle = "#ffffff";
+      cx.fillText(ch, gw * 0.5, gh * 0.54);
+      const d = cx.getImageData(0, 0, gw, gh).data;
+      const mask = new Uint8Array(gw * gh);
+      for (let p = 0; p < gw * gh; p++) mask[p] = d[p * 4 + 3];
+      masks[k] = mask;
+      for (let qr = 0; qr < 3; qr++) {
+        for (let qc = 0; qc < 2; qc++) {
+          let sum = 0;
+          for (let dy = 0; dy < 3; dy++) {
+            const rowOff = (qr * 3 + dy) * gw;
+            for (let dx = 0; dx < 3; dx++) sum += mask[rowOff + qc * 3 + dx];
+          }
+          const avg = sum / (9 * 255);
+          vecs[k * 6 + qr * 2 + qc] = avg;
+          if (avg > vMax) vMax = avg;
+        }
+      }
+    }
+    const invMax = 1 / vMax;
+    for (let i = 0; i < vecs.length; i++) vecs[i] *= invMax;
+    const skyIdx = new Int16Array(SKY_RAMP_HD.length);
+    for (let i = 0; i < SKY_RAMP_HD.length; i++) skyIdx[i] = charToIdx[SKY_RAMP_HD[i]] || 0;
+    const waterIdx = new Int16Array(WATER_RAMP_HD.length);
+    for (let i = 0; i < WATER_RAMP_HD.length; i++) waterIdx[i] = charToIdx[WATER_RAMP_HD[i]] || 0;
+    shapeAtlasCache = { gw, gh, n, masks, vecs, charToIdx, skyIdx, waterIdx };
+    return shapeAtlasCache;
+  }
+
+  function blitGlyph(buf32, stride, px, py, mask, r, g, b) {
+    const bgR = 5, bgG = 5, bgB = 7;
+    let mIdx = 0;
+    for (let dy = 0; dy < 9; dy++) {
+      let dst = (py + dy) * stride + px;
+      for (let dx = 0; dx < 6; dx++, mIdx++, dst++) {
+        const a = mask[mIdx];
+        if (a === 0) continue;
+        if (a >= 250) {
+          buf32[dst] = packRGBA(r, g, b);
+        } else {
+          const inv = 255 - a;
+          buf32[dst] = packRGBA(
+            (bgR * inv + r * a + 127) >> 8,
+            (bgG * inv + g * a + 127) >> 8,
+            (bgB * inv + b * a + 127) >> 8
+          );
+        }
+      }
+    }
+  }
+
+  const sunsetV2State = {
+    ready: false,
+    w: 855,
+    h: 1004,
+    rgb: null,
+    lum: null,
+    blurLum: null,
+    gridKey: "",
+    cols: 186,
+    rows: 146,
+    cellLum: null,
+    cellHp: null,
+    cellNoise: null,
+    cellClass: null,
+    cellBodyDist: null,
+    horizRow: null,
+    shoreV: null,
+    offCanvas: null,
+    offCtx: null,
+    frameImgData: null,
+    frame32: null,
+    static32: null,
+  };
+
+  function initSunsetV2FromImage(im) {
+    // Full native photo resolution (855x1004) — zero pre-downsampling blur!
+    const w = im.naturalWidth || 855;
+    const h = im.naturalHeight || 1004;
+    sunsetV2State.w = w;
+    sunsetV2State.h = h;
+    const c = document.createElement("canvas");
+    c.width = w; c.height = h;
+    const cx = c.getContext("2d");
+    cx.drawImage(im, 0, 0, w, h);
+    const data = cx.getImageData(0, 0, w, h).data;
+    const n = w * h;
+    const rgb = new Float32Array(n * 3);
+    const lum = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const r = data[i * 4] / 255;
+      const g = data[i * 4 + 1] / 255;
+      const b = data[i * 4 + 2] / 255;
+      rgb[i * 3] = r; rgb[i * 3 + 1] = g; rgb[i * 3 + 2] = b;
+      lum[i] = 0.299 * r + 0.587 * g + 0.114 * b;
+    }
+    // Separable O(N) box blur (radius 14) for full-res local high-pass micro-contrast
+    const rad = 14;
+    const tmp = new Float32Array(n);
+    const blurLum = new Float32Array(n);
+    const inv = 1 / (rad * 2 + 1);
+    for (let y = 0; y < h; y++) {
+      const rowOff = y * w;
+      let acc = 0;
+      for (let k = -rad; k <= rad; k++) acc += lum[rowOff + Math.max(0, Math.min(w - 1, k))];
+      for (let x = 0; x < w; x++) {
+        tmp[rowOff + x] = acc * inv;
+        const xAdd = Math.min(w - 1, x + rad + 1);
+        const xSub = Math.max(0, x - rad);
+        acc += lum[rowOff + xAdd] - lum[rowOff + xSub];
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      let acc = 0;
+      for (let k = -rad; k <= rad; k++) acc += tmp[Math.max(0, Math.min(h - 1, k)) * w + x];
+      for (let y = 0; y < h; y++) {
+        blurLum[y * w + x] = acc * inv;
+        const yAdd = Math.min(h - 1, y + rad + 1);
+        const ySub = Math.max(0, y - rad);
+        acc += tmp[yAdd * w + x] - tmp[ySub * w + x];
+      }
+    }
+    sunsetV2State.rgb = rgb;
+    sunsetV2State.lum = lum;
+    sunsetV2State.blurLum = blurLum;
+    sunsetV2State.gridKey = "";
+    sunsetV2State.ready = true;
+  }
+
+  function ensureSunsetV2Grid(cols, rows) {
+    const key = cols + "x" + rows;
+    if (sunsetV2State.gridKey === key) return;
+    sunsetV2State.gridKey = key;
+    sunsetV2State.cols = cols;
+    sunsetV2State.rows = rows;
+    const atlas = getShapeAtlas();
+    const { gw, gh, n: nChars, masks, vecs } = atlas;
+    const n = cols * rows;
+    const cellR = new Float32Array(n), cellG = new Float32Array(n), cellB = new Float32Array(n);
+    const cellLum = new Float32Array(n);
+    const cellMinLum = new Float32Array(n);
+    const cellMinR = new Float32Array(n), cellMinG = new Float32Array(n), cellMinB = new Float32Array(n);
+    const cellMaxLum = new Float32Array(n);
+    const cellMaxR = new Float32Array(n), cellMaxG = new Float32Array(n), cellMaxB = new Float32Array(n);
+    const cellHp = new Float32Array(n);
+    const cellChromaG = new Float32Array(n), cellChromaB = new Float32Array(n);
+    const cellQ = new Float32Array(n * 6);
+    const cellNoise = new Float32Array(n);
+
+    const tw = sunsetV2State.w, th = sunsetV2State.h;
+    const { rgb, lum, blurLum } = sunsetV2State;
+    const rng = makeRng(2035);
+
+    // Exact area-integrated cell stats + 6D (2x3) sub-cell luminance vectors directly from 855x1004
+    for (let j = 0; j < rows; j++) {
+      const y0f = (j / rows) * th;
+      const y1f = ((j + 1) / rows) * th;
+      const y0 = Math.max(0, Math.floor(y0f));
+      const y1 = Math.min(th, Math.max(y0 + 1, Math.ceil(y1f)));
+      for (let i = 0; i < cols; i++) {
+        const idx = j * cols + i;
+        const x0f = (i / cols) * tw;
+        const x1f = ((i + 1) / cols) * tw;
+        const x0 = Math.max(0, Math.floor(x0f));
+        const x1 = Math.min(tw, Math.max(x0 + 1, Math.ceil(x1f)));
+
+        let mr = 0, mg = 0, mb = 0, ml = 0, mhp = 0, cnt = 0;
+        let minL = 2, minR = 0, minG = 0, minB = 0;
+        let maxL = -1, maxR = 1, maxG = 1, maxB = 1;
+        let maxCG = 0, maxCB = 0;
+
+        for (let py = y0; py < y1; py++) {
+          const rowOff = py * tw;
+          for (let px = x0; px < x1; px++) {
+            const p = rowOff + px;
+            const r0 = rgb[p * 3], g0 = rgb[p * 3 + 1], b0 = rgb[p * 3 + 2];
+            const l0 = lum[p];
+            mr += r0; mg += g0; mb += b0; ml += l0; mhp += l0 - blurLum[p]; cnt++;
+            if (l0 < minL) { minL = l0; minR = r0; minG = g0; minB = b0; }
+            if (l0 > maxL) { maxL = l0; maxR = r0; maxG = g0; maxB = b0; }
+            const cg = g0 - 0.5 * (r0 + b0);
+            const cb = b0 - 0.5 * (r0 + g0);
+            if (cg > maxCG) maxCG = cg;
+            if (cb > maxCB) maxCB = cb;
+          }
+        }
+        const invC = 1 / Math.max(1, cnt);
+        cellR[idx] = mr * invC; cellG[idx] = mg * invC; cellB[idx] = mb * invC;
+        cellLum[idx] = ml * invC; cellHp[idx] = mhp * invC;
+        cellMinLum[idx] = minL; cellMinR[idx] = minR; cellMinG[idx] = minG; cellMinB[idx] = minB;
+        cellMaxLum[idx] = maxL; cellMaxR[idx] = maxR; cellMaxG[idx] = maxG; cellMaxB[idx] = maxB;
+        cellChromaG[idx] = maxCG; cellChromaB[idx] = maxCB;
+        cellNoise[idx] = rng();
+
+        // 2x3 sub-quadrant luminances for exact shape-matching ASCII
+        const qBase = idx * 6;
+        for (let qr = 0; qr < 3; qr++) {
+          const qy0 = Math.min(th - 1, Math.floor(y0f + (qr / 3) * (y1f - y0f)));
+          const qy1 = Math.min(th, Math.max(qy0 + 1, Math.ceil(y0f + ((qr + 1) / 3) * (y1f - y0f))));
+          for (let qc = 0; qc < 2; qc++) {
+            const qx0 = Math.min(tw - 1, Math.floor(x0f + (qc / 2) * (x1f - x0f)));
+            const qx1 = Math.min(tw, Math.max(qx0 + 1, Math.ceil(x0f + ((qc + 1) / 2) * (x1f - x0f))));
+            let qSum = 0, qCnt = 0;
+            for (let py = qy0; py < qy1; py++) {
+              const ro = py * tw;
+              for (let px = qx0; px < qx1; px++) { qSum += lum[ro + px]; qCnt++; }
+            }
+            cellQ[qBase + qr * 2 + qc] = qSum / Math.max(1, qCnt);
+          }
+        }
+      }
+    }
+
+    // 2D connected flood-fill segmentation (0=sky, 1=ocean, 2=shape-matched HD people & sand)
+    const cellClass = new Uint8Array(n);
+    cellClass.fill(2);
+    const horizRow = new Int16Array(cols);
+    const shoreV = new Float32Array(cols);
+    const shoreRow = new Int16Array(cols);
+    for (let i = 0; i < cols; i++) {
+      const u = (i + 0.5) / cols;
+      horizRow[i] = Math.round((0.2550 - 0.0396 * u) * rows - 0.5);
+      // Sub-row accurate curved shoreline: flat gentle left sand (0.770..0.783) -> right sand (0.858..0.866)
+      const sv = u < 0.24
+        ? 0.770 + 0.056 * u
+        : 0.770 + 0.056 * u + 0.042 * (u - 0.24) * (u - 0.24) / (0.76 * 0.76) * 0.92;
+      shoreV[i] = sv;
+      shoreRow[i] = Math.round(sv * rows - 0.5);
+      for (let j = 0; j < horizRow[i]; j++) cellClass[j * cols + i] = 0;
+    }
+
+    const q = new Int32Array(n);
+    const vis = new Uint8Array(n);
+    let qHead = 0, qTail = 0;
+    for (let j = 0; j < rows; j++) {
+      const v = (j + 0.5) / rows;
+      for (let i = 0; i < cols; i++) {
+        const u = (i + 0.5) / cols;
+        const isOpenSea = v <= 0.478;
+        const isLeftSea = u < 0.214 && j < shoreRow[i] - 1;
+        const isRightSea = (u > 0.838 && v < 0.680) || (u > 0.905 && j < shoreRow[i] - 1);
+        if (j >= horizRow[i] && j < shoreRow[i] && (isOpenSea || isLeftSea || isRightSea)) {
+          const k = j * cols + i;
+          cellClass[k] = 1;
+          vis[k] = 1;
+          q[qTail++] = k;
+        }
+      }
+    }
+    const dRow = [1, -1, 0, 0], dCol = [0, 0, 1, -1];
+    while (qHead < qTail) {
+      const cur = q[qHead++];
+      const cj = (cur / cols) | 0;
+      const ci = cur - cj * cols;
+      for (let d = 0; d < 4; d++) {
+        const nj = cj + dRow[d], ni = ci + dCol[d];
+        if (nj < 0 || nj >= rows || ni < 0 || ni >= cols) continue;
+        const nk = nj * cols + ni;
+        if (vis[nk] || nj < horizRow[ni] || nj >= shoreRow[ni]) continue;
+        const u = (ni + 0.5) / cols;
+        const v = (nj + 0.5) / rows;
+        const r0 = cellR[nk], g0 = cellG[nk], b0 = cellB[nk];
+        const l0 = cellLum[nk], minL0 = cellMinLum[nk];
+        const sat = Math.max(r0, g0, b0) - Math.min(r0, g0, b0);
+        if ((u > 0.675 && u < 0.745 && v > 0.488 && v < 0.562) || (u > 0.335 && u < 0.425 && v > 0.662 && v < 0.758)) continue;
+        if (cellChromaG[nk] > 0.036 || cellChromaB[nk] > 0.036) continue;
+        if (u > 0.780 && u < 0.834 && v > 0.556 && v < 0.610 && minL0 < 0.54) continue;
+        if (u > 0.456 && u < 0.558 && v > 0.642 && v < 0.704 && minL0 < 0.54) continue;
+        if (v > 0.49 && u > 0.216 && u < 0.892 && minL0 < 0.38 && l0 < 0.68) continue;
+        const isLeftSurf = (u < 0.216 && nj < shoreRow[ni] - 1) || (u < 0.310 && v < 0.655);
+        const isRightSurf = u > 0.892 && nj < shoreRow[ni] - 1 && l0 > 0.30;
+        const isNeutralWater = (l0 > 0.52 && sat < 0.15) || (l0 > 0.68 && sat < 0.20);
+        if (isNeutralWater || isLeftSurf || isRightSurf) {
+          vis[nk] = 1;
+          cellClass[nk] = 1;
+          q[qTail++] = nk;
+        }
+      }
+    }
+
+    const cellBodyDist = new Uint8Array(n);
+    cellBodyDist.fill(99);
+    qHead = 0; qTail = 0;
+    for (let k = 0; k < n; k++) {
+      if (cellClass[k] === 2) {
+        cellBodyDist[k] = 0;
+        q[qTail++] = k;
+      }
+    }
+    while (qHead < qTail) {
+      const cur = q[qHead++];
+      const nd = cellBodyDist[cur] + 1;
+      if (nd > 4) continue;
+      const cj = (cur / cols) | 0;
+      const ci = cur - cj * cols;
+      for (let d = 0; d < 4; d++) {
+        const nj = cj + dRow[d], ni = ci + dCol[d];
+        if (nj < 0 || nj >= rows || ni < 0 || ni >= cols) continue;
+        const nk = nj * cols + ni;
+        if (cellBodyDist[nk] > nd) {
+          cellBodyDist[nk] = nd;
+          q[qTail++] = nk;
+        }
+      }
+    }
+
+    // Pre-render the ENTIRE static 2x3 shape-matched foreground & sand into a 1116x1314 Uint32Array!
+    const bw = cols * gw, bh = rows * gh;
+    const offCanvas = document.createElement("canvas");
+    offCanvas.width = bw; offCanvas.height = bh;
+    const offCtx = offCanvas.getContext("2d");
+    const frameImgData = offCtx.createImageData(bw, bh);
+    const frame32 = new Uint32Array(frameImgData.data.buffer);
+    const static32 = new Uint32Array(bw * bh);
+    static32.fill(packRGBA(5, 5, 7));
+
+    const target = new Float32Array(6);
+    for (let j = 0; j < rows; j++) {
+      const v = (j + 0.5) / rows;
+      const py = j * gh;
+      for (let i = 0; i < cols; i++) {
+        const idx = j * cols + i;
+        if (cellClass[idx] !== 2) continue;
+        const u = (i + 0.5) / cols;
+        const sRow = shoreRow[i];
+        let sIdx = idx;
+        let rr = cellR[idx], gg = cellG[idx], bb = cellB[idx];
+        let sL0 = cellLum[idx], sMinL = cellMinLum[idx], sMaxL = cellMaxLum[idx];
+
+        const inLeftCorner = u < 0.222 && j >= sRow - 2 && j <= sRow + 4;
+        const inRightCorner = u > 0.892 && j >= sRow - 2 && j <= sRow + 4;
+        if ((inLeftCorner || inRightCorner) && (sL0 > 0.55 || (rr - bb) < 0.16)) {
+          sIdx = Math.min(rows - 1, sRow + 5) * cols + i;
+          rr = cellR[sIdx]; gg = cellG[sIdx]; bb = cellB[sIdx];
+          sL0 = cellLum[sIdx]; sMinL = cellMinLum[sIdx]; sMaxL = cellMaxLum[sIdx];
+        }
+
+        // 2x3 sub-cell shape matching with directional contrast enhancement on edges
+        const qBase = sIdx * 6;
+        let qMin = 2, qMax = -1, qSum = 0;
+        for (let m = 0; m < 6; m++) {
+          const val = cellQ[qBase + m];
+          if (val < qMin) qMin = val;
+          if (val > qMax) qMax = val;
+          qSum += val;
+        }
+        const qMean = qSum / 6;
+        const qSpan = qMax - qMin;
+        const inGlasses = u > 0.778 && u < 0.834 && v > 0.556 && v < 0.612;
+        const inCigHand = u > 0.454 && u < 0.560 && v > 0.640 && v < 0.706;
+        const inNeckChain = u > 0.642 && u < 0.758 && v > 0.630 && v < 0.662;
+        const boost = qSpan > 0.10 ? ((inGlasses || inCigHand) ? 1.85 : 1.45) : 1.0;
+
+        for (let m = 0; m < 6; m++) {
+          let val = qMean + (cellQ[qBase + m] - qMean) * boost;
+          if (val < 0) val = 0; else if (val > 1) val = 1;
+          target[m] = Math.pow(val * 0.92, 0.80);
+        }
+
+        let bestK = 0, bestD2 = 1e9;
+        for (let k = 0; k < nChars; k++) {
+          const kb = k * 6;
+          const d0 = vecs[kb] - target[0];
+          const d1 = vecs[kb + 1] - target[1];
+          const d2 = vecs[kb + 2] - target[2];
+          const d3 = vecs[kb + 3] - target[3];
+          const d4 = vecs[kb + 4] - target[4];
+          const d5 = vecs[kb + 5] - target[5];
+          const dist2 = d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4 + d5 * d5;
+          if (dist2 < bestD2) { bestD2 = dist2; bestK = k; }
+        }
+        if (bestK === 0) continue;
+
+        // Crisp color selection (#27 formula + sharp dark-edge snap for glasses, cig & profiles)
+        if ((inGlasses || inCigHand) && sMinL < 0.52 && (sL0 - sMinL) > 0.09) {
+          const pull = Math.min(0.95, 0.55 + (sL0 - sMinL) * 1.6);
+          rr += (cellMinR[sIdx] - rr) * pull;
+          gg += (cellMinG[sIdx] - gg) * pull;
+          bb += (cellMinB[sIdx] - bb) * pull;
+        } else if (inNeckChain && (sMaxL - sL0) > 0.07) {
+          const pull = Math.min(0.90, 0.45 + (sMaxL - sL0) * 1.8);
+          rr += (cellMaxR[sIdx] - rr) * pull;
+          gg += (cellMaxG[sIdx] - gg) * pull;
+          bb += (cellMaxB[sIdx] - bb) * pull;
+        } else if (v > 0.48 && u > 0.214 && u < 0.895 && (sMaxL - sMinL) > 0.22 && sMinL < 0.44 && sL0 > 0.34) {
+          const pull = Math.min(0.86, (sL0 - sMinL) * 1.80);
+          rr += (cellMinR[sIdx] - rr) * pull;
+          gg += (cellMinG[sIdx] - gg) * pull;
+          bb += (cellMinB[sIdx] - bb) * pull;
+        } else {
+          const hiB = Math.min(0.45, Math.max(0, (sMaxL - sL0 - 0.06) * 1.5));
+          const loB = Math.min(0.40, Math.max(0, (sL0 - sMinL - 0.08) * 1.3));
+          if (hiB >= loB) {
+            rr += (cellMaxR[sIdx] - rr) * hiB;
+            gg += (cellMaxG[sIdx] - gg) * hiB;
+            bb += (cellMaxB[sIdx] - bb) * hiB;
+          } else {
+            rr += (cellMinR[sIdx] - rr) * loB;
+            gg += (cellMinG[sIdx] - gg) * loB;
+            bb += (cellMinB[sIdx] - bb) * loB;
+          }
+        }
+        const cr = Math.round(Math.min(1, Math.max(0, Math.pow(rr, 0.86) * 1.04)) * 255);
+        const cg = Math.round(Math.min(1, Math.max(0, Math.pow(gg, 0.86) * 1.04)) * 255);
+        const cb = Math.round(Math.min(1, Math.max(0, Math.pow(bb, 0.86) * 1.04)) * 255);
+        blitGlyph(static32, bw, i * gw, py, masks[bestK], cr, cg, cb);
+      }
+    }
+
+    sunsetV2State.cellLum = cellLum;
+    sunsetV2State.cellHp = cellHp;
+    sunsetV2State.cellNoise = cellNoise;
+    sunsetV2State.cellClass = cellClass;
+    sunsetV2State.cellBodyDist = cellBodyDist;
+    sunsetV2State.horizRow = horizRow;
+    sunsetV2State.shoreV = shoreV;
+    sunsetV2State.offCanvas = offCanvas;
+    sunsetV2State.offCtx = offCtx;
+    sunsetV2State.frameImgData = frameImgData;
+    sunsetV2State.frame32 = frame32;
+    sunsetV2State.static32 = static32;
+  }
 
   function ensureSunsetGrid(cols, rows) {
     const key = cols + "x" + rows;
@@ -611,7 +1064,7 @@
   }
 
   function renderSunset(ctx, w, h, time, animated) {
-    ctx.fillStyle = "#040406";
+    ctx.fillStyle = "#080705";
     ctx.fillRect(0, 0, w, h);
     if (!sunsetState.ready) return;
 
@@ -627,7 +1080,9 @@
     const topIdx = RAMP_TV.length - 1;
     const sampleBuf = [0, 0, 0, 0, 0];
 
-    const sunU = 0.675, sunV = 0.205, aspect = tw / th;
+    const sunU = animated ? 0.720 : 0.675;
+    const sunV = animated ? 0.190 : 0.205;
+    const aspect = tw / th;
     const rays = [
       { ang: (43 * Math.PI) / 180, width: 0.020, strength: 1.0 },
       { ang: (68 * Math.PI) / 180, width: 0.024, strength: 0.65 },
@@ -637,6 +1092,14 @@
       { ang: (-142 * Math.PI) / 180, width: 0.030, strength: 0.48 },
       { ang: (-38 * Math.PI) / 180, width: 0.030, strength: 0.48 },
     ];
+    // Photo-matched sun diffraction rays measured directly from assets/sunset_beach.jpg
+    const photoRays = [
+      { ang: (41 * Math.PI) / 180, width: 0.017, strength: 1.00, maxR: 0.34, ch: "\\" },
+      { ang: (137 * Math.PI) / 180, width: 0.018, strength: 0.96, maxR: 0.29, ch: "/" },
+      { ang: (113 * Math.PI) / 180, width: 0.030, strength: 0.58, maxR: 0.33, ch: "/" },
+      { ang: (29 * Math.PI) / 180, width: 0.025, strength: 0.38, maxR: 0.24, ch: "\\" },
+    ];
+    const waveSpeed = (TAU * 7) / DURATION;
 
     ctx.font = `bold ${Math.max(7, Math.round(ch * 0.94))}px monospace`;
     ctx.textAlign = "center";
@@ -680,47 +1143,119 @@
 
         const u = (i + 0.5) / cols;
         const v = (j + 0.5) / rows;
-        const horizonV = 0.258 - 0.045 * u;
-        const wave3 = Math.sin(u * (Math.PI * 6) - t * 2.8);
-        const movingHorizonV = animated ? horizonV + 0.010 * wave3 : horizonV;
-        const borderRow = Math.round(movingHorizonV * rows - 0.5);
-        const inSky = animated ? (j < borderRow) : (v < horizonV);
         const du = (u - sunU) * aspect;
         const dv = v - sunV;
         const distSun = Math.hypot(du, dv);
         const ang = Math.atan2(dv, du);
 
-        // #27 base reconstruction (identical sun, rays, sky, and static scene for both #27 and #28)
-        const sunGlow = Math.exp(-(distSun * distSun) / 0.020) * 0.65 + Math.exp(-(distSun * distSun) / 0.0028) * 0.45;
-        const waterCore = Math.exp(-((u - 0.625) * (u - 0.625) * aspect * aspect + (v - 0.37) * (v - 0.37)) / 0.0038);
+        if (!animated) {
+          // #27 untouched static detail reconstruction
+          const horizonV = 0.258 - 0.045 * u;
+          const inSky = v < horizonV;
+          const sunGlow = Math.exp(-(distSun * distSun) / 0.020) * 0.65 + Math.exp(-(distSun * distSun) / 0.0028) * 0.45;
+          const waterCore = Math.exp(-((u - 0.625) * (u - 0.625) * aspect * aspect + (v - 0.37) * (v - 0.37)) / 0.0038);
 
-        let rayBeam = 0;
-        let rayAngle = 0;
-        for (let rk = 0; rk < rays.length; rk++) {
-          let da = Math.abs(ang - rays[rk].ang);
-          if (da > Math.PI) da = TAU - da;
-          const b = Math.exp(-(da * da) / (rays[rk].width * rays[rk].width * 0.55)) * rays[rk].strength;
-          if (b > rayBeam) { rayBeam = b; rayAngle = rays[rk].ang; }
+          let rayBeam = 0;
+          let rayAngle = 0;
+          for (let rk = 0; rk < rays.length; rk++) {
+            let da = Math.abs(ang - rays[rk].ang);
+            if (da > Math.PI) da = TAU - da;
+            const b = Math.exp(-(da * da) / (rays[rk].width * rays[rk].width * 0.55)) * rays[rk].strength;
+            if (b > rayBeam) { rayBeam = b; rayAngle = rays[rk].ang; }
+          }
+          const rayAtten = Math.min(1, distSun * 6.0) * Math.exp(-distSun * 0.45);
+          const rayEnergy = rayBeam * rayAtten;
+
+          const beamGlow = (rayEnergy * 0.7 + sunGlow * 0.35 + waterCore * 0.45);
+          rr = Math.min(1, Math.max(0, rr + beamGlow * 0.26));
+          gg = Math.min(1, Math.max(0, gg + beamGlow * 0.24));
+          bb = Math.min(1, Math.max(0, bb + beamGlow * 0.15));
+
+          const lum = 0.299 * rr + 0.587 * gg + 0.114 * bb;
+          let glyph;
+          if (rayEnergy > 0.24 && distSun > 0.055) {
+            const deg = ((rayAngle * 180) / Math.PI + 360) % 180;
+            const dirCh = deg < 72 ? "\\" : deg < 110 ? "|" : "/";
+            glyph = rayEnergy > 0.38 ? dirCh : "+";
+          } else if (waterCore > 0.45) {
+            glyph = waterCore > 0.75 ? "@" : "+";
+          } else if (inSky && lum > 0.88) {
+            const bloom = Math.min(1, Math.max(0, sunGlow * 0.95));
+            const skyIdx = Math.max(2, Math.min(topIdx, Math.round(3 + Math.pow(bloom, 1.35) * (topIdx - 3))));
+            glyph = RAMP_TV[skyIdx];
+          } else {
+            const tone = Math.min(1, Math.max(0, lum * 0.92));
+            const dens = Math.pow(tone, 0.80);
+            if (dens < 0.02) continue;
+            glyph = RAMP_TV[Math.max(1, Math.min(topIdx, Math.round(dens * topIdx)))];
+          }
+          if (glyph === " ") continue;
+
+          const cr = Math.round(Math.min(1, Math.pow(rr, 0.86) * 1.04) * 255) & 252;
+          const cg = Math.round(Math.min(1, Math.pow(gg, 0.86) * 1.04) * 255) & 252;
+          const cb = Math.round(Math.min(1, Math.pow(bb, 0.86) * 1.04) * 255) & 252;
+          const key = (cr << 16) | (cg << 8) | cb;
+          if (key !== lastKey) { lastKey = key; ctx.fillStyle = `rgb(${cr},${cg},${cb})`; }
+          ctx.fillText(glyph, (i + 0.5) * cw, (j + 0.5) * ch);
+          continue;
         }
-        const rayAtten = Math.min(1, distSun * 6.0) * Math.exp(-distSun * 0.45);
-        const rayEnergy = rayBeam * rayAtten;
 
-        const beamGlow = (rayEnergy * 0.7 + sunGlow * 0.35 + waterCore * 0.45);
-        rr = Math.min(1, Math.max(0, rr + beamGlow * 0.26));
-        gg = Math.min(1, Math.max(0, gg + beamGlow * 0.24));
+        // #28 kinetic version of #27: single-wave sky-water border + photo-matched sun rays
+        const horizonV = 0.258 - 0.049 * u;
+        const wavePhase = u * TAU - t * waveSpeed;
+        const singleWave = Math.sin(wavePhase);
+        const movingHorizonV = horizonV + 0.018 * singleWave;
+        const borderRow = Math.round(movingHorizonV * rows - 0.5);
+        const inSky = j < borderRow;
+        const onTopWaterBorder = j === borderRow;
+
+        // If the wave trough dips below the base horizon, pull that sky cell softly to warm horizon sky
+        if (inSky && v >= horizonV) {
+          rr = rr * 0.25 + 0.98 * 0.75;
+          gg = gg * 0.25 + 0.97 * 0.75;
+          bb = bb * 0.25 + 0.94 * 0.75;
+        }
+
+        const sunGlow = Math.exp(-(distSun * distSun) / 0.022) * 0.65 + Math.exp(-(distSun * distSun) / 0.0032) * 0.48;
+        const waterCore = Math.exp(-((u - 0.638) * (u - 0.638) * aspect * aspect + (v - 0.361) * (v - 0.361)) / 0.0030);
+
+        let rayEnergy = 0;
+        let rayCh = "/";
+        if (dv > 0) {
+          for (let rk = 0; rk < photoRays.length; rk++) {
+            const pr = photoRays[rk];
+            if (distSun >= pr.maxR) continue;
+            let da = Math.abs(ang - pr.ang);
+            if (da > Math.PI) da = TAU - da;
+            const angular = Math.exp(-(da * da) / (pr.width * pr.width * 0.62)) * pr.strength;
+            const fadeIn = Math.min(1, Math.max(0, (distSun - 0.030) / 0.035));
+            const fadeOut = Math.max(0, 1 - Math.pow(distSun / pr.maxR, 1.8));
+            const b = angular * fadeIn * fadeOut;
+            if (b > rayEnergy) { rayEnergy = b; rayCh = pr.ch; }
+          }
+        }
+
+        const beamGlow = rayEnergy * 0.72 + sunGlow * 0.36 + waterCore * 0.46;
+        rr = Math.min(1, Math.max(0, rr + beamGlow * 0.28));
+        gg = Math.min(1, Math.max(0, gg + beamGlow * 0.25));
         bb = Math.min(1, Math.max(0, bb + beamGlow * 0.15));
 
         const lum = 0.299 * rr + 0.587 * gg + 0.114 * bb;
-        const onTopWaterBorder = animated && j === borderRow;
         let glyph;
-        if (rayEnergy > 0.24 && distSun > 0.055) {
-          const deg = ((rayAngle * 180) / Math.PI + 360) % 180;
-          const dirCh = deg < 72 ? "\\" : deg < 110 ? "|" : "/";
-          glyph = rayEnergy > 0.38 ? dirCh : "+";
-        } else if (waterCore > 0.45) {
-          glyph = waterCore > 0.75 ? "@" : "+";
-        } else if (onTopWaterBorder) {
-          glyph = wave3 > 0.35 ? "~" : wave3 > -0.35 ? "=" : "-";
+        if (onTopWaterBorder) {
+          // Single continuous ocean wave separating sky and water (crest = ~, swell = = / -, trough = _)
+          glyph = singleWave < -0.45 ? "~" : singleWave < 0.15 ? "=" : singleWave < 0.60 ? "-" : "_";
+          const sunMix = Math.min(1, sunGlow * 1.1 + rayEnergy * 0.7);
+          const waveR = 0.72 + sunMix * 0.28;
+          const waveG = 0.78 + sunMix * 0.20;
+          const waveB = 0.86 + sunMix * 0.08;
+          rr = rr * 0.32 + waveR * 0.68;
+          gg = gg * 0.32 + waveG * 0.68;
+          bb = bb * 0.32 + waveB * 0.68;
+        } else if (rayEnergy > 0.20 && distSun > 0.048) {
+          glyph = rayEnergy > 0.32 ? rayCh : "+";
+        } else if (waterCore > 0.40) {
+          glyph = waterCore > 0.68 ? "@" : "+";
         } else if (inSky && lum > 0.88) {
           const bloom = Math.min(1, Math.max(0, sunGlow * 0.95));
           const skyIdx = Math.max(2, Math.min(topIdx, Math.round(3 + Math.pow(bloom, 1.35) * (topIdx - 3))));
@@ -749,6 +1284,236 @@
 
   window.Showcase777.drawSunsetAnimatedFrame = function (ctx, w, h, time) {
     renderSunset(ctx, w, h, time, true);
+  };
+
+  window.Showcase777.drawSunsetKineticV2Frame = function (ctx, w, h, time) {
+    if (!sunsetV2State.ready) {
+      ctx.fillStyle = "#050507";
+      ctx.fillRect(0, 0, w, h);
+      return;
+    }
+
+    const cols = 186, rows = 146;
+    ensureSunsetV2Grid(cols, rows);
+    const atlas = getShapeAtlas();
+    const { gw, gh, masks, charToIdx, skyIdx, waterIdx } = atlas;
+    const bw = cols * gw;
+    const SKY_TOP = skyIdx.length - 1;
+    const WATER_TOP = waterIdx.length - 1;
+
+    const DURATION = 20.0;
+    const TAU = Math.PI * 2;
+    const t = ((time % DURATION) + DURATION) % DURATION;
+    const aspect = sunsetV2State.w / sunsetV2State.h;
+
+    const sunU = 0.721, sunV = 0.176;
+    const gkSlash = charToIdx["/"] || 0;
+    const gkBack = charToIdx["\\"] || 0;
+    const gkStar = charToIdx["*"] || 0;
+    const gkAt = charToIdx["@"] || 0;
+    const gkW = charToIdx["W"] || 0;
+    const gkEq = charToIdx["="] || 0;
+    const gkDash = charToIdx["-"] || 0;
+
+    const PHOTO_RAYS = [
+      { slopeU:  1.21, halfW: 0.0085, haloW: 0.034, strength: 1.00, vEnd: 0.43, gk: gkBack,  prismV: 0.335 },
+      { slopeU: -1.07, halfW: 0.0085, haloW: 0.032, strength: 0.96, vEnd: 0.44, gk: gkSlash, prismV: 0 },
+      { slopeU: -0.44, halfW: 0.015,  haloW: 0.046, strength: 0.58, vEnd: 0.48, gk: gkSlash, prismV: 0 },
+      { slopeU:  1.88, halfW: 0.011,  haloW: 0.030, strength: 0.38, vEnd: 0.31, gk: gkBack,  prismV: 0 },
+      { slopeU:  0.26, halfW: 0.015,  haloW: 0.040, strength: 0.28, vEnd: 0.40, gk: gkBack,  prismV: 0 },
+    ];
+
+    const wRate2 = (TAU * 2) / DURATION;
+    const wRate3 = (TAU * 3) / DURATION;
+    const wRate5 = (TAU * 5) / DURATION;
+    const wRate7 = (TAU * 7) / DURATION;
+    const wRate9 = (TAU * 9) / DURATION;
+
+    const {
+      cellLum, cellHp, cellNoise, cellClass, cellBodyDist,
+      horizRow, shoreV: colShoreV,
+      offCanvas, offCtx, frameImgData, frame32, static32
+    } = sunsetV2State;
+
+    // Instant memcpy of pre-rendered 2x3 shape-matched HD foreground silhouettes, glasses, cig, chain & sand!
+    frame32.set(static32);
+
+    function clamp01(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
+    function smoothstep(e0, e1, x) {
+      const k = clamp01((x - e0) / (e1 - e0));
+      return k * k * (3 - 2 * k);
+    }
+
+    const sunBreath = 0.97 + 0.03 * Math.sin(t * wRate2);
+
+    for (let j = 0; j < rows; j++) {
+      const v = (j + 0.5) / rows;
+      const py = j * gh;
+      const rowPhase = v * 28.0 - t * wRate3;
+      const rowSway = 0.011 * Math.sin(rowPhase) + 0.007 * Math.sin(v * 53.0 + t * wRate5);
+
+      for (let i = 0; i < cols; i++) {
+        const idx = j * cols + i;
+        const cls = cellClass[idx];
+        if (cls === 2) continue; // Already blitted from static32!
+
+        const u = (i + 0.5) / cols;
+        const hRow = horizRow[i];
+        const hV = 0.2550 - 0.0396 * u;
+        const sV = colShoreV[i];
+        const noise = cellNoise[idx];
+        const l0 = cellLum[idx];
+        const hp = cellHp[idx];
+
+        const sdu = (u - sunU) * aspect;
+        const sdv = v - sunV;
+        const dSun = Math.hypot(sdu, sdv * 1.25);
+        const sunCore = Math.exp(-(dSun * dSun) / 0.0014) * sunBreath;
+        const sunHalo = Math.exp(-(dSun * dSun) / 0.022) * 0.48 * sunBreath;
+        const sunWash = Math.exp(-(dSun * dSun) / 0.35) * 0.26;
+
+        let rayCore = 0, rayHalo = 0, rayGk = gkSlash, rayPrism = 0;
+        const absSdv = Math.abs(sdv);
+        if (absSdv > 0.012 && v < 0.51) {
+          for (let rk = 0; rk < PHOTO_RAYS.length; rk++) {
+            const pr = PHOTO_RAYS[rk];
+            const raySpan = sdv > 0 ? (pr.vEnd - sunV) : Math.min(pr.vEnd - sunV, 0.195);
+            if (absSdv > raySpan + 0.03) continue;
+            const uLine = sunU + pr.slopeU * sdv;
+            const dPerp = Math.abs(u - uLine) / Math.hypot(1, pr.slopeU);
+            const diverge = 0.80 + absSdv * 1.35;
+            const wCore = pr.halfW * diverge;
+            const wHalo = pr.haloW * diverge;
+            const fadeIn = clamp01((absSdv - 0.012) / 0.028);
+            const fadeOut = Math.max(0, 1 - Math.pow(Math.max(0, absSdv / raySpan), 1.85));
+            const shimmer = 0.91 + 0.09 * Math.sin(t * wRate3 + rk * 1.7 - absSdv * 18.0);
+            const cVal = Math.exp(-(dPerp * dPerp) / (wCore * wCore)) * pr.strength * fadeIn * fadeOut * shimmer;
+            const hVal = Math.exp(-(dPerp * dPerp) / (wHalo * wHalo)) * pr.strength * fadeIn * fadeOut * shimmer;
+            if (cVal > rayCore) {
+              rayCore = cVal;
+              rayGk = pr.gk;
+              if (sdv > 0 && pr.prismV > 0) {
+                const pv = Math.abs(v - pr.prismV);
+                rayPrism = Math.exp(-(pv * pv) / 0.00045) * cVal;
+              } else {
+                rayPrism = 0;
+              }
+            }
+            if (hVal > rayHalo) rayHalo = hVal;
+          }
+        }
+
+        const dGlint = Math.hypot((u - 0.635) * aspect, v - 0.365);
+        const waterGlint = Math.exp(-(dGlint * dGlint) / 0.0017);
+
+        let gk = 0;
+        let rr = 0, gg = 0, bb = 0;
+
+        if (cls === 0) {
+          // Dense sunlit coastal sky: smooth clear sky-blue on top-left fading seamlessly into golden sun glow + symmetric upward rays
+          const hDist = Math.max(0, hRow - j);
+          const hHaze = Math.exp(-Math.pow(hDist / 18.0, 1.25)) * 0.24;
+          const skyE = 0.72 + sunWash * 0.18 + sunHalo * 0.26 + sunCore * 0.36 + hHaze * 0.18 + rayHalo * 0.22 + rayCore * 0.25 + (noise - 0.5) * 0.06;
+          if (rayCore > 0.60 && absSdv > 0.024) {
+            gk = (rayCore > 0.86 && Math.sin(t * wRate5 + i * 1.3 + j * 0.9) > 0.70) ? gkStar : rayGk;
+            rr = 1.0; gg = 0.99; bb = 0.90;
+          } else {
+            const sIdx = Math.max(7, Math.min(SKY_TOP, Math.round(clamp01(skyE) * SKY_TOP)));
+            gk = skyIdx[sIdx];
+            // Clear coastal sky-blue in top-left -> warm pale ivory-gold toward horizon, sun & upward rays
+            const wm = clamp01(sunCore * 1.35 + sunHalo * 1.15 + sunWash * 0.85 + hHaze * 0.95 + rayHalo * 0.78 + rayCore * 0.90);
+            const blueR = 0.52, blueG = 0.75, blueB = 0.98;
+            const sunR = 1.0, sunG = 0.985, sunB = 0.90;
+            rr = blueR + (sunR - blueR) * wm;
+            gg = blueG + (sunG - blueG) * wm;
+            bb = blueB + (sunB - blueB) * wm;
+          }
+        } else if (j === hRow) {
+          const sp = Math.exp(-Math.pow((u - sunU) / 0.24, 2));
+          const hw = 0.5 + 0.5 * Math.sin(u * 38.0 - t * wRate3);
+          gk = (sp > 0.25 || hw > 0.60) ? gkEq : gkDash;
+          rr = 0.68 + sp * 0.32;
+          gg = 0.71 + sp * 0.27;
+          bb = 0.78 + sp * 0.14;
+        } else {
+          // === INVERTED DAYLIGHT #44 WATER: BRIGHT SUNLIT OCEAN + DARKER MOVING WAVES ===
+          const d = Math.max(0.004, (v - hV) / (sV - hV));
+          const zp = Math.pow(d, 0.56) * 22.0;
+
+          const swayU = u + rowSway * (0.45 + d * 1.1);
+          const warp = 0.62 * Math.sin(u * 13.5 + zp * 0.9 - t * wRate2) + 0.35 * Math.cos(u * 23.0 - zp * 1.4 + t * wRate3);
+          const w1 = Math.sin(zp * 3.8 + swayU * 5.2 - t * wRate3 + warp);
+          const w2 = Math.sin(zp * 7.4 - swayU * 9.8 + t * wRate5 + warp * 0.6);
+          const w3 = Math.sin(zp * 13.2 + swayU * 19.0 - t * wRate7);
+          const w4 = Math.sin(zp * 21.0 - swayU * 31.0 + t * wRate9);
+          const waveVal = 0.44 * w1 + 0.28 * w2 + 0.17 * w3 + 0.11 * w4;
+
+          const darkWave = smoothstep(-0.14, 0.78, waveVal);
+          const photoWater = clamp01(0.58 + (l0 - 0.52) * 0.92 + hp * 1.25);
+
+          const colSpread = 0.026 + Math.pow(d, 1.08) * 0.140;
+          const sunCenterU = sunU + rowSway * (0.55 + d * 1.55) + 0.012 * w2 * d - 0.055 * d;
+          const dxSun = (u - sunCenterU) / colSpread;
+          const sunPathEnv = Math.exp(-dxSun * dxSun) * (1.0 - 0.28 * d);
+          const glintBands = smoothstep(-0.20, 0.65, -w1 * 0.55 - w2 * 0.45 + 0.18 * Math.sin(zp * 9.5 + t * wRate7));
+          const sunGlitter = sunPathEnv * (0.35 + 0.70 * glintBands);
+          const hotGlint = waterGlint * (0.70 + 0.30 * glintBands);
+
+          const bd = cellBodyDist[idx];
+          const edgeDamp = (bd === 1 && v > 0.49) ? 0.45 : 1.0;
+          const waveCut = darkWave * (0.64 - 0.18 * photoWater) * (1.0 - 0.55 * sunPathEnv) * edgeDamp;
+          let energy = photoWater - waveCut + sunGlitter * 0.36 + hotGlint * 0.42 + rayHalo * 0.26 + rayCore * 0.32;
+          energy *= 0.90 + 0.12 * smoothstep(0.0, 0.20, d);
+          // Softly cap last 2 shoreline rows so no harsh @ ledge sits on top of the wet sand
+          if (d > 0.93 && (u < 0.23 || u > 0.89)) energy = Math.min(energy, 0.78);
+
+          if (rayCore > 0.72 && v < 0.45) {
+            const sparkle = Math.sin(t * wRate5 + i * 0.9 - j * 1.4);
+            gk = (rayCore > 0.86 && sparkle > 0.68) ? gkStar : rayGk;
+            rr = clamp01(1.0 - rayPrism * 0.18);
+            gg = clamp01(0.98 + rayPrism * 0.12);
+            bb = clamp01(0.86 + rayPrism * 0.10);
+          } else if (hotGlint > 0.72) {
+            const twk = Math.sin(t * wRate5 + noise * TAU);
+            gk = twk > 0.35 ? gkStar : twk > -0.2 ? gkAt : gkW;
+            rr = 1.0; gg = 0.99; bb = 0.92;
+          } else {
+            const ec = clamp01(energy);
+            if (ec < 0.06) continue;
+            const wIdx = Math.max(1, Math.min(WATER_TOP, Math.round(Math.pow(ec, 0.92) * WATER_TOP)));
+            gk = waterIdx[wIdx];
+
+            const warmAmt = clamp01(sunGlitter * 1.15 + hotGlint * 1.10 + rayHalo * 0.75 + rayCore * 0.85);
+            const baseB = 0.28 + 0.72 * ec;
+            rr = baseB * (0.80 + warmAmt * 0.20 - darkWave * 0.16 * (1 - warmAmt) * edgeDamp);
+            gg = baseB * (0.84 + warmAmt * 0.14 - darkWave * 0.11 * (1 - warmAmt) * edgeDamp);
+            bb = baseB * (0.92 - warmAmt * 0.14 + darkWave * 0.04 * (1 - warmAmt) * edgeDamp);
+            if (sunGlitter > 0.55 || hotGlint > 0.48 || rayCore > 0.45) {
+              const pk = clamp01((Math.max(sunGlitter, hotGlint, rayCore) - 0.45) * 2.0);
+              rr += (1.0 - rr) * pk;
+              gg += (0.98 - gg) * pk;
+              bb += (0.88 - bb) * pk;
+            }
+            if (rayPrism > 0.04) {
+              rr = clamp01(rr - rayPrism * 0.16);
+              gg = clamp01(gg + rayPrism * 0.24);
+              bb = clamp01(bb + rayPrism * 0.08);
+            }
+          }
+        }
+
+        if (gk === 0) continue;
+        const cr = Math.round(clamp01(Math.pow(rr, 0.86) * 1.04) * 255);
+        const cg = Math.round(clamp01(Math.pow(gg, 0.86) * 1.04) * 255);
+        const cb = Math.round(clamp01(Math.pow(bb, 0.86) * 1.04) * 255);
+        blitGlyph(frame32, bw, i * gw, py, masks[gk], cr, cg, cb);
+      }
+    }
+
+    offCtx.putImageData(frameImgData, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(offCanvas, 0, 0, w, h);
   };
 
   const roseStatic = (function initRose() {
