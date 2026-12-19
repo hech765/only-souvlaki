@@ -1,4 +1,4 @@
-import { getLyricsSrc } from "./tracks.js?v=newui-14";
+import { getLyricsSrc } from "./tracks.js?v=newui-15";
 
 const SESSION_PREFIX = "only-souvlaki.lrc.v1.";
 const lyricsCache = new Map();

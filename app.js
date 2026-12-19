@@ -1,8 +1,8 @@
-import { ALBUM_META, TRACKS, getAudioSrc } from "./tracks.js?v=newui-14";
-import { createVisualEngine } from "./visuals.js?v=newui-14";
-import { createBackdropEngine } from "./backdrop.js?v=newui-14";
-import { loadLyricsForTrack, getSyncState } from "./lyrics.js?v=newui-14";
-import { createSongVisualStage } from "./song-visuals.js?v=newui-14";
+import { ALBUM_META, TRACKS, getAudioSrc } from "./tracks.js?v=newui-15";
+import { createVisualEngine } from "./visuals.js?v=newui-15";
+import { createBackdropEngine } from "./backdrop.js?v=newui-15";
+import { loadLyricsForTrack, getSyncState } from "./lyrics.js?v=newui-15";
+import { createSongVisualStage } from "./song-visuals.js?v=newui-15";
 
 const STORAGE_KEY = "only-souvlaki.player.v4";
 const PLAY_RING_CIRCUMFERENCE = 2 * Math.PI * 27;
@@ -490,8 +490,9 @@ function renderQueueUI() {
       playItemBtn.append(posSpan, titleSpan, durSpan);
       playItemBtn.addEventListener("click", () => {
         state.queue.splice(pos, 1);
+        state.queueExpanded = false;
         renderQueueUI();
-        selectTrack(trackIdx, { autoplay: true, animate: true, cycleBackdrop: true });
+        selectTrack(trackIdx, { autoplay: true, animate: true, cycleBackdrop: true, openPsychedelic: true });
       });
 
       const removeBtn = document.createElement("button");
@@ -903,9 +904,11 @@ function renderTracklist() {
       btn.className = "track-btn";
       btn.addEventListener("click", () => {
         if (idx === state.trackIndex && state.hasStartedPlayback) {
+          const willPlay = audio.paused;
           togglePlayPause();
+          if (willPlay && !state.fullscreen) setPage(0);
         } else {
-          selectTrack(idx, { autoplay: true, animate: true, cycleBackdrop: true });
+          selectTrack(idx, { autoplay: true, animate: true, cycleBackdrop: true, openPsychedelic: true });
         }
       });
 
@@ -1095,7 +1098,7 @@ function updateTransportButtons() {
   }
 }
 
-function selectTrack(index, { autoplay = false, animate = false, cycleBackdrop = false } = {}) {
+function selectTrack(index, { autoplay = false, animate = false, cycleBackdrop = false, openPsychedelic = false } = {}) {
   if (index < 0 || index >= TRACKS.length) return;
   const trackChanged = index !== state.trackIndex;
   state.trackIndex = index;
@@ -1120,6 +1123,7 @@ function selectTrack(index, { autoplay = false, animate = false, cycleBackdrop =
 
   if (autoplay) {
     playCurrent();
+    if (openPsychedelic && !state.fullscreen) setPage(0);
   } else {
     updateTransportButtons();
   }
@@ -1896,9 +1900,16 @@ function createWaveformController() {
 }
 
 function bindEvents() {
-  [playBtn, fsPlayBtn, svPlayBtn, dockPlayBtn, albumPlayBtn].forEach((btn) => {
+  [playBtn, fsPlayBtn, svPlayBtn, dockPlayBtn].forEach((btn) => {
     if (btn) btn.addEventListener("click", togglePlayPause);
   });
+  if (albumPlayBtn) {
+    albumPlayBtn.addEventListener("click", () => {
+      const willPlay = audio.paused;
+      togglePlayPause();
+      if (willPlay && !state.fullscreen) setPage(0);
+    });
+  }
 
   [prevBtn, fsPrevBtn, svPrevBtn, dockPrevBtn].forEach((btn) => {
     if (btn) btn.addEventListener("click", playPrevious);
@@ -1920,7 +1931,7 @@ function bindEvents() {
           state.queue.shift();
           renderQueueUI();
         }
-        selectTrack(idx, { autoplay: true, animate: true, cycleBackdrop: true });
+        selectTrack(idx, { autoplay: true, animate: true, cycleBackdrop: true, openPsychedelic: true });
       }
     });
   }
